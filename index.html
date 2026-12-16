@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>TTS Cyber-Type // micro:bit USB + Pi Zero 2 W</title>
+  <title>TTS Cyber-Type // Custom Words + micro:bit</title>
   <script src="https://unpkg.com"></script>
   <style>
     :root {
@@ -46,6 +46,37 @@
     button:hover { background: #21262d; border-color: var(--accent); }
     button.primary { background: #238636; color: #fff; border-color: #2ea043; }
     button.primary:hover { background: #2ea043; }
+    #custom-panel {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 16px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      width: 100%;
+      max-width: 520px;
+    }
+    #custom-input {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 10px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      resize: vertical;
+    }
+    .panel-btns {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
     .toggles {
       display: flex;
       gap: 20px;
@@ -99,7 +130,17 @@
     <button onclick="connectMicrobit()">🔌 Connect micro:bit</button>
     <button class="primary" onclick="startGame()">▶ Start / Next</button>
     <button onclick="repeatWord()">🔊 Repeat</button>
+    <button onclick="toggleCustomPanel()">📝 Custom Words</button>
     <button onclick="resetGame()">↺ Reset</button>
+  </div>
+
+  <div id="custom-panel">
+    <div style="font-size: 0.85rem; color: #8b949e;">Type words separated by commas (letters only):</div>
+    <textarea id="custom-input" rows="3" placeholder="e.g. apple, banana, computer, science"></textarea>
+    <div class="panel-btns">
+      <button onclick="applyCustomWords(false)">Use in Browser</button>
+      <button class="primary" onclick="applyCustomWords(true)">💾 Save to micro:bit</button>
+    </div>
   </div>
 
   <div class="toggles">
@@ -118,62 +159,112 @@
   </div>
 
   <script>
-    let serialWriter = null;
-    let mbConnected = false;
-    let mqttConnected = false;
-    let mqttClient = null;
+    var serialWriter = null;
+    var mbConnected = false;
+    var mqttConnected = false;
+    var mqttClient = null;
 
-    let currentWord = "";
-    let typedIndex = 0;
-    let score = 0;
-    let streak = 0;
-    let totalCharsTyped = 0;
-    let startTime = null;
+    var currentWord = "";
+    var typedIndex = 0;
+    var score = 0;
+    var streak = 0;
+    var totalCharsTyped = 0;
+    var startTime = null;
 
-    const MQTT_TOPIC = "school-type-game/nibbles-zero2-9921";
-    const wordList = [
+    var MQTT_TOPIC = "school-type-game/nibbles-zero2-9921";
+    var defaultWords = [
       "microbit", "wireless", "python", "network", "circuit", "sensor",
       "packet", "binary", "voltage", "kernel", "socket", "serial",
       "module", "beacon", "signal", "router", "coding", "matrix"
     ];
+    var wordList = defaultWords.slice();
 
-    function updateStatus() {
-      const piText = mqttConnected ? "Connected ✅" : "Offline / Blocked";
-      const mbText = mbConnected ? "Connected ✅" : "Not Connected";
-      document.getElementById("status").textContent = `MQTT (Home Pi): ${piText} | micro:bit: ${mbText}`;
+    // Load previously saved custom words from browser storage if any exist
+    var stored = localStorage.getItem("custom_tts_words");
+    if (stored) {
+      document.getElementById("custom-input").value = stored;
+      var parsedStored = stored.split(",").map(function(w) { return w.trim().toLowerCase(); }).filter(Boolean);
+      if (parsedStored.length > 0) wordList = parsedStored;
     }
 
-    // Safely connect MQTT so USB works even if school Wi-Fi blocks unpkg/MQTT
+    function toggleCustomPanel() {
+      var panel = document.getElementById("custom-panel");
+      panel.style.display = (panel.style.display === "flex") ? "none" : "flex";
+    }
+
+    async function applyCustomWords(saveToBoard) {
+      var raw = document.getElementById("custom-input").value;
+      var cleaned = raw
+        .split(",")
+        .map(function (w) { return w.trim().toLowerCase().replace(/[^a-z]/g, ""); })
+        .filter(function (w) { return w.length > 0; });
+
+      if (cleaned.length === 0) {
+        alert("Please enter at least one valid word using letters A-Z.");
+        return;
+      }
+
+      wordList = cleaned;
+      localStorage.setItem("custom_tts_words", cleaned.join(", "));
+
+      if (saveToBoard) {
+        if (!mbConnected || !serialWriter) {
+          alert("Connect your micro:bit via USB first so it can save the words!");
+          return;
+        }
+        await sendToMicrobit("SAVE:" + cleaned.join(","));
+        alert("Saved " + cleaned.length + " words to micro:bit flash memory!");
+      }
+
+      toggleCustomPanel();
+      nextWord();
+    }
+
+    function updateStatus() {
+      var piText = mqttConnected ? "Connected ✅" : "Offline / Blocked";
+      var mbText = mbConnected ? "Connected ✅" : "Not Connected";
+      document.getElementById("status").textContent = "MQTT (Home Pi): " + piText + " | micro:bit: " + mbText;
+    }
+
     try {
       if (typeof mqtt !== "undefined") {
         mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt");
-        mqttClient.on("connect", () => { mqttConnected = true; updateStatus(); });
-        mqttClient.on("close", () => { mqttConnected = false; updateStatus(); });
+        mqttClient.on("connect", function () { mqttConnected = true; updateStatus(); });
+        mqttClient.on("close", function () { mqttConnected = false; updateStatus(); });
+      } else {
+        updateStatus();
       }
     } catch (e) {
-      console.warn("MQTT skipped:", e);
+      updateStatus();
     }
 
-    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    function playBeep(freq, duration, type = "sine") {
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = type;
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.start();
-      osc.stop(audioCtx.currentTime + duration);
+    var audioCtx = null;
+    function playBeep(freq, duration, type) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = type || "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {}
     }
 
     async function connectMicrobit() {
       try {
-        const port = await navigator.serial.requestPort();
+        if (!("serial" in navigator)) {
+          alert("Web Serial is not supported in this browser. Use Chrome or Edge.");
+          return;
+        }
+        var port = await navigator.serial.requestPort();
         await port.open({ baudRate: 115200 });
-        const encoder = new TextEncoderStream();
+        var encoder = new TextEncoderStream();
         encoder.readable.pipeTo(port.writable);
         serialWriter = encoder.writable.getWriter();
         mbConnected = true;
@@ -203,13 +294,13 @@
     function speakBrowser(text) {
       if (!document.getElementById("browser-tts").checked || !text) return;
       window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      const voices = window.speechSynthesis.getVoices();
-      const brightVoice = voices.find(v =>
-        v.name.includes("Google UK English Female") ||
-        v.name.includes("Microsoft Sonia") ||
-        v.lang === "en-GB"
-      );
+      var utterance = new SpeechSynthesisUtterance(text);
+      var voices = window.speechSynthesis.getVoices();
+      var brightVoice = voices.find(function (v) {
+        return v.name.indexOf("Google UK English Female") !== -1 ||
+               v.name.indexOf("Microsoft Sonia") !== -1 ||
+               v.lang === "en-GB";
+      });
       if (brightVoice) utterance.voice = brightVoice;
       utterance.rate = 1.15;
       utterance.pitch = 1.1;
@@ -250,17 +341,17 @@
       document.getElementById("score").textContent = score;
       document.getElementById("streak").textContent = streak;
       if (startTime && totalCharsTyped > 0) {
-        const minutes = (Date.now() - startTime) / 60000;
-        const wpm = Math.round((totalCharsTyped / 5) / minutes);
+        var minutes = (Date.now() - startTime) / 60000;
+        var wpm = Math.round((totalCharsTyped / 5) / minutes);
         document.getElementById("wpm").textContent = wpm;
       } else {
         document.getElementById("wpm").textContent = 0;
       }
     }
 
-    function renderWord(isError = false) {
-      const box = document.getElementById("word-box");
-      const blind = document.getElementById("blind-mode").checked;
+    function renderWord(isError) {
+      var box = document.getElementById("word-box");
+      var blind = document.getElementById("blind-mode").checked;
       box.classList.toggle("blind", blind);
 
       if (!currentWord) {
@@ -268,9 +359,9 @@
         return;
       }
 
-      const done = currentWord.slice(0, typedIndex);
-      const left = currentWord.slice(typedIndex);
-      box.innerHTML = `<span class="done">${done}</span><span class="left">${left}</span>`;
+      var done = currentWord.slice(0, typedIndex);
+      var left = currentWord.slice(typedIndex);
+      box.innerHTML = '<span class="done">' + done + '</span><span class="left">' + left + '</span>';
 
       if (isError) {
         box.classList.remove("shake");
@@ -279,7 +370,10 @@
       }
     }
 
-    window.addEventListener("keydown", (e) => {
+    window.addEventListener("keydown", function (e) {
+      // Ignore typing while user is typing inside the custom words text box
+      if (document.activeElement && document.activeElement.tagName === "TEXTAREA") return;
+
       if (e.key === "Enter" && !currentWord) {
         startGame();
         return;
@@ -287,7 +381,7 @@
       if (e.key.length !== 1 || !currentWord) return;
       if (!startTime) startTime = Date.now();
 
-      const expected = currentWord[typedIndex];
+      var expected = currentWord[typedIndex];
       if (e.key.toLowerCase() === expected) {
         typedIndex++;
         totalCharsTyped++;
@@ -321,5 +415,3 @@
   </script>
 </body>
 </html>
-
-
