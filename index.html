@@ -118,18 +118,10 @@
   </div>
 
   <script>
-    const MQTT_TOPIC = "school-type-game/nibbles-zero2-9921";
-    const mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt");
-
-    const wordList = [
-      "microbit", "wireless", "python", "network", "circuit", "sensor",
-      "packet", "binary", "voltage", "kernel", "socket", "serial",
-      "module", "beacon", "signal", "router", "coding", "matrix"
-    ];
-
     let serialWriter = null;
     let mbConnected = false;
     let mqttConnected = false;
+    let mqttClient = null;
 
     let currentWord = "";
     let typedIndex = 0;
@@ -137,6 +129,30 @@
     let streak = 0;
     let totalCharsTyped = 0;
     let startTime = null;
+
+    const MQTT_TOPIC = "school-type-game/nibbles-zero2-9921";
+    const wordList = [
+      "microbit", "wireless", "python", "network", "circuit", "sensor",
+      "packet", "binary", "voltage", "kernel", "socket", "serial",
+      "module", "beacon", "signal", "router", "coding", "matrix"
+    ];
+
+    function updateStatus() {
+      const piText = mqttConnected ? "Connected ✅" : "Offline / Blocked";
+      const mbText = mbConnected ? "Connected ✅" : "Not Connected";
+      document.getElementById("status").textContent = `MQTT (Home Pi): ${piText} | micro:bit: ${mbText}`;
+    }
+
+    // Safely connect MQTT so USB works even if school Wi-Fi blocks unpkg/MQTT
+    try {
+      if (typeof mqtt !== "undefined") {
+        mqttClient = mqtt.connect("wss://broker.emqx.io:8084/mqtt");
+        mqttClient.on("connect", () => { mqttConnected = true; updateStatus(); });
+        mqttClient.on("close", () => { mqttConnected = false; updateStatus(); });
+      }
+    } catch (e) {
+      console.warn("MQTT skipped:", e);
+    }
 
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     function playBeep(freq, duration, type = "sine") {
@@ -152,15 +168,6 @@
       osc.start();
       osc.stop(audioCtx.currentTime + duration);
     }
-
-    function updateStatus() {
-      const piText = mqttConnected ? "Connected ✅" : "Connecting...";
-      const mbText = mbConnected ? "Connected ✅" : "Not Connected";
-      document.getElementById("status").textContent = `MQTT (Home Pi): ${piText} | micro:bit: ${mbText}`;
-    }
-
-    mqttClient.on("connect", () => { mqttConnected = true; updateStatus(); });
-    mqttClient.on("close", () => { mqttConnected = false; updateStatus(); });
 
     async function connectMicrobit() {
       try {
@@ -188,7 +195,7 @@
     }
 
     function sendToHomePi(payload) {
-      if (mqttConnected) {
+      if (mqttClient && mqttConnected) {
         mqttClient.publish(MQTT_TOPIC, JSON.stringify(payload));
       }
     }
@@ -314,4 +321,5 @@
   </script>
 </body>
 </html>
+
 
