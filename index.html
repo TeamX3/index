@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>TTS Cyber-Type // micro:bit + Pi Zero 2 W</title>
+  <title>TTS Cyber-Type // micro:bit USB + Pi Zero 2 W</title>
   <script src="https://unpkg.com"></script>
   <style>
     :root {
@@ -12,7 +12,6 @@
       --text: #c9d1d9;
       --accent: #58a6ff;
       --green: #3fb950;
-      --red: #f85149;
     }
     body {
       background: var(--bg);
@@ -43,7 +42,6 @@
       font-size: 0.95rem;
       border-radius: 6px;
       cursor: pointer;
-      transition: 0.15s;
     }
     button:hover { background: #21262d; border-color: var(--accent); }
     button.primary { background: #238636; color: #fff; border-color: #2ea043; }
@@ -161,15 +159,8 @@
       document.getElementById("status").textContent = `MQTT (Home Pi): ${piText} | micro:bit: ${mbText}`;
     }
 
-    mqttClient.on("connect", () => {
-      mqttConnected = true;
-      updateStatus();
-    });
-
-    mqttClient.on("close", () => {
-      mqttConnected = false;
-      updateStatus();
-    });
+    mqttClient.on("connect", () => { mqttConnected = true; updateStatus(); });
+    mqttClient.on("close", () => { mqttConnected = false; updateStatus(); });
 
     async function connectMicrobit() {
       try {
@@ -323,3 +314,4 @@
   </script>
 </body>
 </html>
+
